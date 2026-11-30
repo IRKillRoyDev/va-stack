@@ -1181,13 +1181,29 @@ def quotes_in_packet(data: dict, packet: dict) -> None:
                 raise ValueError("quote is not in the sterilized packet")
 
 
-def save_proposal(data: dict, vault, bot_id: str) -> dict:
-    """Build the estimate from the sterilized packet and store it.
+def _stdout_report(report: dict) -> dict:
+    """Copy a report for stdout without the sentences around each quote.
 
-    When to use: after sterilize(). Refuses a quote the packet does not
-    contain. The report is written into the vault and returned.
+    The local review window still receives the full context. The bot only
+    sees the quote, which had to be a sentence in the named packet.
     """
-    packet = vault.latest_sterile(bot_id)
+    out = json.loads(json.dumps(report))
+    for row in out.get("cited_report") or []:
+        for link in row.get("links") or []:
+            context = link.get("context")
+            if isinstance(context, dict):
+                link["context"] = {"quote": context.get("quote")}
+    return out
+
+
+def save_proposal(data: dict, vault, bot_id: str, sterile_id: int) -> dict:
+    """Build the estimate from one sterilized packet and store it.
+
+    When to use: after sterilize(). Pass that packet's id. Refuses a quote
+    the packet does not contain. The report is written into the vault and
+    returned.
+    """
+    packet = vault.get_sterile(int(sterile_id), bot_id)
     if not packet:
         raise ValueError("sterilize the records before building a proposal")
     quotes_in_packet(data, packet)
@@ -1225,6 +1241,11 @@ def main(argv: list[str] | None = None) -> int:
         help="store the proposal in the vault; quotes must be sterilized sentences",
     )
     parser.add_argument(
+        "--sterile-id",
+        type=int,
+        help="packet id from --sterilize; required when a report is printed",
+    )
+    parser.add_argument(
         "--criteria",
         action="store_true",
         help="open the confidence review with a page pane and highlight",
@@ -1248,6 +1269,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--sterilize needs at least one -t term")
     if not args.sterilize and not args.criteria and args.input is None:
         parser.error("an input JSON file is required")
+    prints_report = not args.sterilize and not args.criteria and not args.review
+    if prints_report and args.sterile_id is None:
+        parser.error("a printed report requires --sterile-id")
     problems = verify_forms()
     if problems:
         print("\n".join(problems), file=sys.stderr)
@@ -1266,17 +1290,20 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(packet, indent=2))
             return 0
         data = _json(args.input)
-        report = (
-            save_proposal(data, vault, args.bot_id)
-            if args.save
-            else build_report(data, vault, args.bot_id)
-        )
+        if args.save:
+            report = save_proposal(data, vault, args.bot_id, args.sterile_id)
+        else:
+            packet = vault.get_sterile(args.sterile_id, args.bot_id)
+            if not packet:
+                raise ValueError("sterilize the records before building a proposal")
+            quotes_in_packet(data, packet)
+            report = build_report(data, vault, args.bot_id)
     except (ValueError, records_vault.VaultError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     finally:
         vault.close()
-    print(_ls.redact_names(json.dumps(report, indent=2)))
+    print(_ls.redact_names(json.dumps(_stdout_report(report), indent=2)))
     return 0
 
 

@@ -748,6 +748,16 @@ class Vault:
         self._check_open()
         bot_id = self._bot(bot_id)
         stored = {k: v for k, v in packet.items() if k not in {"id", "ts"}}
+        if stored.get("sentences"):
+            stored["sentences"] = [
+                {
+                    **item,
+                    "file": local_search.redact(str(item.get("file") or ""))[0],
+                }
+                if isinstance(item, dict)
+                else item
+                for item in stored["sentences"]
+            ]
         ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
         cur = self._conn.execute(
             "INSERT INTO sterile (ts, bot_id, packet) VALUES (?,?,?)",
@@ -842,19 +852,21 @@ class Vault:
         return self.save_packet(packet, bot_id, action="sanitized")
 
     def store_diagnoses(self, items: list[dict], bot_id: str) -> int:
-        """Save sentences that clearly state a diagnosis. Logged without text."""
+        """Replace stored clear diagnoses with this scan. Logged without text."""
         self._check_open()
         bot_id = self._bot(bot_id)
         ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self._conn.execute("DELETE FROM diagnoses")
         added = 0
         for item in items:
             sentence = " ".join(str(item.get("sentence") or "").split())
             if not sentence:
                 continue
+            file_name = local_search.redact(str(item.get("file") or ""))[0]
             cur = self._conn.execute(
                 "INSERT OR IGNORE INTO diagnoses"
                 " (dc, file, page, sentence, ts) VALUES (?,?,?,?,?)",
-                (str(item["dc"]), item["file"], int(item["page"]), sentence, ts),
+                (str(item["dc"]), file_name, int(item["page"]), sentence, ts),
             )
             added += cur.rowcount
         self._log(bot_id, "diagnoses_stored", {"count": added})
@@ -884,7 +896,12 @@ class Vault:
         ).fetchall()
         self._log(bot_id, "diagnoses_read", {"count": len(rows)})
         return [
-            {"dc": row[0], "file": row[1], "page": row[2], "sentence": row[3]}
+            {
+                "dc": row[0],
+                "file": local_search.redact(row[1])[0],
+                "page": row[2],
+                "sentence": row[3],
+            }
             for row in rows
         ]
 
@@ -941,6 +958,22 @@ class Vault:
         if row is None:
             return None
         packet = json.loads(row[2])
+        packet["id"] = row[0]
+        packet["ts"] = row[1]
+        return packet
+
+    def get_sterile(self, sterile_id: int, bot_id: str) -> dict | None:
+        """Return one sterilized packet by id, for this bot, or None."""
+        self._check_open()
+        bot_id = self._bot(bot_id)
+        row = self._conn.execute(
+            "SELECT id, ts, bot_id, packet FROM sterile WHERE id = ?",
+            (int(sterile_id),),
+        ).fetchone()
+        self._log(bot_id, "sterile_read", {"sterile_id": int(sterile_id)})
+        if row is None or row[2] != bot_id:
+            return None
+        packet = json.loads(row[3])
         packet["id"] = row[0]
         packet["ts"] = row[1]
         return packet

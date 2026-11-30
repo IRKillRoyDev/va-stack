@@ -41,6 +41,18 @@ _REDIRECT = re.compile(
     re.IGNORECASE,
 )
 _NOTE = re.compile(r"\s+Note(?:\s*\(\d+\))?:")
+# Case-sensitive. "for the Skin" is a cross-reference on the code's own line.
+_NEXT_HEADING = re.compile(
+    r"\s+(?:"
+    r"The [A-Z][\w ,'-]*Rating\b"
+    r"|Amputations:[^.]+?Rating"
+    r"|Prosthetic Implants and Resurfacing Rating"
+    r"|Shortening of the Lower Extremity"
+    r"|Evaluation of Ankylosis or Limitation of Motion of Single or Multiple"
+    r" Digits of the Hand"
+    r"|General Rating Formula For The Skin\b"
+    r")"
+)
 _DC_LIST = re.compile(r"(\d{4})\s*-\s*(\d{4})|(\d{4})")
 
 
@@ -96,7 +108,11 @@ def _collect(text: str, section: str) -> tuple[dict[str, dict], dict[str, int]]:
     for index, match in enumerate(hits):
         end = hits[index + 1].start() if index + 1 < len(hits) else len(text)
         chunk = text[slice(match.end(), end)]
-        chunk = re.split(r"\s*\(Authority:", chunk, maxsplit=1)[0].strip()
+        chunk = re.split(r"\s*\(Authority:", chunk, maxsplit=1)[0]
+        heading = _NEXT_HEADING.search(chunk)
+        if heading:
+            chunk = chunk[: heading.start()]
+        chunk = chunk.strip()
         kind, rating, cite = _kind(chunk)
         code = match.group(1)
         starts[code] = match.start()
@@ -168,45 +184,33 @@ def parse_schedule(ecfr: dict) -> dict[str, dict]:
     return catalog
 
 
+_LINE_SKIP = frozenset(
+    """with from that this under over without other than into each such more
+    only when where which and the for""".split()
+)
+
+
 def quote_shows_line(entry: dict, quotes: str) -> bool:
     """True when the cited quotes contain the words of a one-rating line.
 
-    When to use: before using entry["rating"]. The first distinctive words
-    of the line must each appear. A line is not treated as shown just
-    because the diagnostic code number appears.
+    When to use: before using entry["rating"]. Every content word of the
+    line, including short words such as "use" and "hip", must appear as a
+    whole word. A line is not treated as shown just because the diagnostic
+    code number appears.
     """
     cite = entry.get("cite") or ""
     name = _RATING.sub("", cite).strip()
     words = [
         word
-        for word in re.findall(r"[A-Za-z]{4,}", name)
-        if word.lower()
-        not in {
-            "with",
-            "from",
-            "that",
-            "this",
-            "under",
-            "over",
-            "without",
-            "other",
-            "than",
-            "into",
-            "each",
-            "such",
-            "more",
-            "only",
-            "when",
-            "where",
-            "which",
-        }
+        for word in re.findall(r"[A-Za-z]{3,}", name)
+        if word.lower() not in _LINE_SKIP
     ]
-    if len(words) > 4:
-        words = words[:4]
     if not words:
         return False
-    blob = quotes.lower()
-    return all(word.lower() in blob for word in words)
+    return all(
+        re.search(rf"\b{re.escape(word)}\b", quotes or "", re.IGNORECASE)
+        for word in words
+    )
 
 
 def no_estimate_reason(entry: dict) -> str:
