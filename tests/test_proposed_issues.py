@@ -221,6 +221,61 @@ def test_bilateral_case_from_4_26_example():
     assert res["combined_value"] == 74 and res["final"] == 70
 
 
+def test_schedule_code_stops_before_the_next_heading():
+    catalog = pi.schedule_catalog.parse_schedule(pi.load_ecfr())
+    assert "General Rating Formula" not in catalog["5230"]["cite"]
+    assert "The Spine" not in catalog["5230"]["cite"]
+    assert "Evaluation of Ankylosis" not in catalog["5215"]["cite"]
+    assert "General Rating Formula For The Skin" not in catalog["7805"]["cite"]
+    assert "General Rating Formula" in catalog["5237"]["formula"]
+    assert catalog["6260"]["kind"] == "single" and catalog["6260"]["rating"] == 10
+    assert catalog["7806"]["cite"].startswith("Dermatitis or eczema")
+
+
+def test_loose_schedule_line_is_not_a_rating(tmp_path):
+    folder = tmp_path / "recs"
+    folder.mkdir()
+    (folder / "exam.txt").write_text(
+        "The exam notes sensory loss in both hands.\n"
+        "The foot exam notes hair loss today.\n"
+        "He described a flail feeling in the joint yesterday.\n"
+    )
+    db = tmp_path / "v.db"
+    rv.create_vault(db, bytearray(b"pw fake"), kdf_params=FAST, insecure_test_kdf=True)
+    gate = rv.ConsentGate()
+    gate.acknowledge()
+    vault = rv.Vault.open(db, bytearray(b"pw fake"), gate)
+    quotes = [
+        ("5109", "The exam notes sensory loss in both hands."),
+        ("5167", "The foot exam notes hair loss today."),
+        ("5254", "He described a flail feeling in the joint yesterday."),
+    ]
+    data = {
+        "track": "B1",
+        "issues": [
+            {
+                "condition": "Exam finding",
+                "basis": "direct",
+                "approx_date": "06-2004",
+                "dc": dc,
+                "findings": {},
+                "evidence": [{"file": "exam.txt", "page": 1, "quote": quote}],
+            }
+            for dc, quote in quotes
+        ],
+    }
+    try:
+        vault.ingest_folder(folder, bot_id=BOT)
+        report = pi.build_report(data, vault, BOT)
+    finally:
+        vault.close()
+    assert [row["estimate"] for row in report["cited_report"]] == [
+        pi.INSUFFICIENT,
+        pi.INSUFFICIENT,
+        pi.INSUFFICIENT,
+    ]
+
+
 def test_schedule_loads_codes_from_the_ecfr_text():
     catalog = pi.schedule_catalog.parse_schedule(pi.load_ecfr())
     assert len(catalog) > 150

@@ -244,7 +244,7 @@ def run(vault, bot_id: str, on_ready=None) -> int:
                 f"{len(others)} not clearly a diagnosis, sanitized into the vault."
             )
         if diagnoses:
-            vault.save_packet(
+            packet = vault.save_packet(
                 {
                     "terms": ["criteria-review"],
                     "sentences": [
@@ -264,7 +264,9 @@ def run(vault, bot_id: str, on_ready=None) -> int:
                 action="criteria_selected",
             )
             try:
-                report = pi.save_proposal(review.to_input(), vault, bot_id)
+                report = pi.save_proposal(
+                    review.to_input(), vault, bot_id, packet["id"]
+                )
             except (ValueError, pi.records_vault.VaultError) as exc:
                 messagebox.showerror("Not stored", str(exc))
                 return

@@ -50,18 +50,50 @@ _MEASURE = re.compile(r"\d+\s*(?:%|percent|degrees|degree)\b", re.I)
 _PAGE_CLINICAL = re.compile(r"\b(?:history|assessment|plan|exam|diagnosis)\b", re.I)
 
 
+_NAME_SKIP = frozenset(
+    """the and for with under rate rated evaluate general rating formula
+    other than""".split()
+)
+
+
+def _condition_word(criterion: str) -> str | None:
+    """First content word of the criterion, before any rating number."""
+    name = re.split(r"\d", criterion or "", maxsplit=1)[0]
+    for word in re.findall(r"[A-Za-z]{3,}", name):
+        if word.lower() not in _NAME_SKIP:
+            return word
+    return None
+
+
+def _negated(sentence: str) -> bool:
+    """True when proposed_issues.NEGATION matches the sentence."""
+    name = "proposed_issues"
+    if name in sys.modules:
+        pi = sys.modules[name]
+    else:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).resolve().parent / f"{name}.py"
+        )
+        pi = importlib.util.module_from_spec(spec)
+        sys.modules[name] = pi
+        spec.loader.exec_module(pi)
+    return bool(pi.NEGATION.search(pi.fold_for_negation(sentence or "")))
+
+
 def clearly_diagnosis(sentence: str, criterion: str) -> bool:
     """True when the sentence states this criterion's condition as a diagnosis.
 
-    A symptom or an exam measurement is not a clear diagnosis, even when it
-    shares words with the schedule.
+    The condition's name has to appear as a whole word. A negated sentence
+    is not a clear diagnosis, even when it names the condition.
     """
     if not _DIAGNOSIS.search(sentence or ""):
         return False
-    name = re.split(r"\d", criterion or "", maxsplit=1)[0]
-    words = [word.lower() for word in re.findall(r"[A-Za-z]{5,}", name)]
-    blob = (sentence or "").lower()
-    return any(word in blob for word in words[:4])
+    word = _condition_word(criterion)
+    if word is None or _negated(sentence):
+        return False
+    return (
+        re.search(rf"\b{re.escape(word)}\b", sentence or "", re.IGNORECASE) is not None
+    )
 
 
 def structure_confidence(sentence: str, page: str) -> int:
