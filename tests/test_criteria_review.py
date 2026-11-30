@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -40,6 +41,66 @@ def _pages():
 
 def _catalog():
     return pi.schedule_catalog.parse_schedule(pi.load_ecfr())
+
+
+def test_clear_diagnosis_names_the_condition_and_rejects_negation():
+    assert match.clearly_diagnosis(
+        "Diagnosis: tinnitus, bilateral.", "Tinnitus, recurrent"
+    )
+    assert not match.clearly_diagnosis(
+        "Dx: knee pain after a fall, no fracture seen on imaging today.",
+        "Vertebral fracture or dislocation",
+    )
+    assert not match.clearly_diagnosis(
+        "Assessment: the patient denies tinnitus on this exam today.",
+        "Tinnitus, recurrent 10",
+    )
+    assert not match.clearly_diagnosis(
+        "Diagnosis: tinnitus was not found on this exam today.",
+        "Tinnitus, recurrent 10",
+    )
+    assert not match.clearly_diagnosis(
+        "Impression: no evidence of dermatitis or eczema on examination.",
+        "Dermatitis or eczema. Evaluate under the General Rating Formula"
+        " for the Skin",
+    )
+
+
+def test_stored_diagnosis_hides_the_file_name_and_replaces_the_scan(tmp_path):
+    db = tmp_path / "r.db"
+    rv.create_vault(db, bytearray(b"pw fake"), kdf_params=FAST, insecure_test_kdf=True)
+    gate = rv.ConsentGate()
+    gate.acknowledge()
+    vault = rv.Vault.open(db, bytearray(b"pw fake"), gate)
+    try:
+        vault.store_diagnoses(
+            [
+                {
+                    "dc": "6260",
+                    "file": "000-12-3456-note.txt",
+                    "page": 1,
+                    "sentence": "Diagnosis: tinnitus, bilateral.",
+                }
+            ],
+            BOT,
+        )
+        listed = vault.list_diagnoses(BOT)
+        assert "000-12-3456" not in json.dumps(listed)
+        vault.store_diagnoses(
+            [
+                {
+                    "dc": "7806",
+                    "file": "derm-fake.txt",
+                    "page": 1,
+                    "sentence": "Diagnosis: eczema (atopic dermatitis), chronic.",
+                }
+            ],
+            BOT,
+        )
+        again = vault.list_diagnoses(BOT)
+        assert [row["dc"] for row in again] == ["7806"]
+    finally:
+        vault.close()
 
 
 def test_confidence_ranks_schedule_wording():

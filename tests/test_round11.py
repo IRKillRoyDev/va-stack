@@ -60,6 +60,23 @@ class FakeVault:
     def close(self):
         self.closed = True
 
+    def get_sterile(self, sterile_id, bot_id):
+        data = json.loads(INPUT.read_text())
+        sentences = []
+        for issue in data["issues"]:
+            for ev in issue.get("evidence") or []:
+                sentences.append(
+                    {
+                        "file": ev["file"],
+                        "page": ev["page"],
+                        "line": 1,
+                        "sentence": " ".join(
+                            ls.redact(ev.get("quote") or "")[0].split()
+                        ),
+                    }
+                )
+        return {"id": int(sterile_id), "sentences": sentences}
+
 
 def n_rows():
     return len(json.loads(INPUT.read_text())["issues"])
@@ -160,5 +177,5 @@ def test_gui_available_needs_tkinter_and_display(monkeypatch):
 def test_cli_without_review_still_prints_report(monkeypatch, capsys):
     v = FakeVault()
     monkeypatch.setattr(pi.records_vault, "_cli_unlock", lambda db: v)
-    assert pi.main(["db.fake", str(INPUT), "--bot-id", BOT]) == 0
+    assert pi.main(["db.fake", str(INPUT), "--bot-id", BOT, "--sterile-id", "1"]) == 0
     assert '"cited_report"' in capsys.readouterr().out
